@@ -341,6 +341,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let config_home = configured_path("XDG_CONFIG_HOME", home.join(".config"));
     let sources = Sources {
         photos: configured_path("TIMELINE_PHOTOS", home.join("Pictures/Pixel")),
+        android_photos: configured_path(
+            "TIMELINE_ANDROID_PHOTOS",
+            data_home.join("life-timeline/android-photo-archive"),
+        ),
         journal: configured_path("TIMELINE_JOURNAL", home.join("Documents/Tagebuch.txt")),
         routes: configured_path("TIMELINE_ROUTES", data_home.join("life-timeline/routes")),
     };

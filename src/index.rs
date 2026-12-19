@@ -54,6 +54,7 @@ pub struct Index {
 
 pub struct Sources {
     pub photos: PathBuf,
+    pub android_photos: PathBuf,
     pub journal: PathBuf,
     pub routes: PathBuf,
 }
@@ -88,14 +89,18 @@ fn file_id(path: &Path, meta: &fs::Metadata) -> String {
 
 fn camera_date(name: &str, pattern: &Regex) -> Option<NaiveDateTime> {
     let capture = pattern.captures(name)?;
-    let date = NaiveDate::parse_from_str(&capture[1], "%Y%m%d").ok()?;
-    match capture.get(2) {
-        Some(time) => {
-            let timestamp = NaiveDateTime::parse_from_str(
-                &format!("{} {}", &capture[1], time.as_str()),
-                "%Y%m%d %H%M%S",
-            )
-            .ok()?;
+    let date = NaiveDate::from_ymd_opt(
+        capture[1].parse().ok()?,
+        capture[2].parse().ok()?,
+        capture[3].parse().ok()?,
+    )?;
+    match capture.get(4) {
+        Some(hour) => {
+            let timestamp = date.and_hms_opt(
+                hour.as_str().parse().ok()?,
+                capture[5].parse().ok()?,
+                capture[6].parse().ok()?,
+            )?;
             if name.starts_with("PXL_") {
                 return Some(timestamp.and_utc().with_timezone(&Local).naive_local());
             }
@@ -260,7 +265,10 @@ fn read_route(text: &str) -> Option<(RouteSegments, Vec<NaiveDate>)> {
 
 pub fn scan(sources: &Sources, old_media: &HashMap<String, Media>) -> Index {
     let mut index = Index::default();
-    let camera_pattern = Regex::new(r"(?:^|[_-])((?:19|20)\d{6})(?:[_-](\d{6}))?").unwrap();
+    let camera_pattern = Regex::new(
+        r"(?:^|[_-])((?:19|20)\d{2})[-_.]?(\d{2})[-_.]?(\d{2})(?:[T _-](\d{2})[.:_-]?(\d{2})[.:_-]?(\d{2}))?",
+    )
+    .unwrap();
     let route_pattern = Regex::new(r"((?:19|20)\d{2})[-_.]?(\d{2})[-_.]?(\d{2})").unwrap();
     if !sources.photos.is_dir() {
         index
@@ -268,7 +276,7 @@ pub fn scan(sources: &Sources, old_media: &HashMap<String, Media>) -> Index {
             .push("The photo folder could not be opened.".into());
     }
     let mut new_media = Vec::new();
-    for entry in files(&sources.photos) {
+    for entry in files(&sources.photos).chain(files(&sources.android_photos)) {
         let path = entry.into_path();
         let ext = extension(&path);
         let video = matches!(ext.as_str(), "mp4" | "mov" | "webm" | "m4v");

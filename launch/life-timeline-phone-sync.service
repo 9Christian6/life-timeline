@@ -1,8 +1,8 @@
 [Unit]
-Description=Mirror Life Timeline journal and walks to the USB-connected Pixel
+Description=Sync Life Timeline with the USB-connected Pixel
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/python3 %h/Opt/Projects/life-timeline/launch/SyncAndroidLibrary.py
-TimeoutStartSec=90
+ExecStart=/usr/bin/python3 -B %h/Opt/Projects/life-timeline/launch/SyncAndroidLibrary.py
+TimeoutStartSec=8min
 UMask=0077

@@ -12,6 +12,8 @@ import tempfile
 import uuid
 import zipfile
 
+from android_photos import import_photos
+
 
 APP_ID = "io.github.lifetimeline"
 PHONE_DIR = f"/sdcard/Android/data/{APP_ID}/files"
@@ -20,10 +22,10 @@ ROUTE_TYPES = {".walk", ".walk2", ".gpx", ".kml"}
 MAX_SOURCE = 16 * 1024 * 1024
 
 
-def adb(*args, check=True, serial=None):
+def adb(*args, check=True, serial=None, timeout=30):
     target = ["-s", serial] if serial else ["-d"]
     return subprocess.run(
-        ["adb", *target, *args], check=check, timeout=30, capture_output=True, text=True
+        ["adb", *target, *args], check=check, timeout=timeout, capture_output=True, text=True
     )
 
 
@@ -53,7 +55,7 @@ def archive_library(archive_path, journal, routes):
                     add_source(archive, path, "routes/" + path.relative_to(routes).as_posix())
 
 
-def sync(config, journal, routes):
+def sync(config, journal, routes, backup, photo_archive):
     expected = config.read_text().strip()
     attached = adb("get-serialno", check=False)
     if not expected or attached.returncode or attached.stdout.strip() != expected:
@@ -61,6 +63,11 @@ def sync(config, journal, routes):
     phone = partial(adb, serial=expected)
     if not phone("shell", "pm", "path", APP_ID, check=False).stdout.startswith("package:"):
         return
+    mirror_journal_and_walks(phone, journal, routes)
+    import_photos(phone, PHONE_DIR, config.with_name("android-photo-before"), backup, photo_archive)
+
+
+def mirror_journal_and_walks(phone, journal, routes):
     with tempfile.TemporaryDirectory(prefix="life-timeline-mirror-") as directory:
         archive_path = Path(directory) / "desktop-library.zip"
         archive_library(archive_path, journal, routes)
@@ -83,6 +90,7 @@ def sync(config, journal, routes):
 
 
 def main():
+    os.umask(0o077)
     home = Path.home()
     config_home = Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config")
     data_home = Path(os.environ.get("XDG_DATA_HOME") or home / ".local/share")
@@ -91,9 +99,11 @@ def main():
         return
     journal = Path(os.environ.get("TIMELINE_JOURNAL") or home / "Documents/Tagebuch.txt")
     routes = Path(os.environ.get("TIMELINE_ROUTES") or data_home / "life-timeline/routes")
+    backup = Path(os.environ.get("TIMELINE_PHOTOS") or home / "Pictures/Pixel")
+    photo_archive = Path(os.environ.get("TIMELINE_ANDROID_PHOTOS") or data_home / "life-timeline/android-photo-archive")
     with config.with_name("android-library.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        sync(config, journal, routes)
+        sync(config, journal, routes, backup, photo_archive)
 
 
 if __name__ == "__main__":
