@@ -435,8 +435,15 @@ function stepMedia(delta) {
 const walkColors = ['#226046', '#285bb5', '#a13f6c', '#9c4c08', '#7043aa', '#007184', '#aa3630', '#4b671e'];
 const walkColor = index => walkColors[index] ?? `hsl(${Math.round(index * 137.508) % 360} 70% 35%)`;
 
-function drawRoutes(container, status, walks) {
-  const map = L.map(container, { preferCanvas: true, scrollWheelZoom: false, maxZoom: 19 });
+function drawRoutes(container, status, walks, reset) {
+  const map = L.map(container, {
+    renderer: L.canvas({ tolerance: 5 }),
+    scrollWheelZoom: true,
+    wheelPxPerZoomLevel: 110,
+    zoomSnap: 0.25,
+    zoomDelta: 0.5,
+    maxZoom: 19,
+  });
   map.attributionControl.setPrefix(false);
   const tiles = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
     attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
@@ -453,9 +460,9 @@ function drawRoutes(container, status, walks) {
   const bounds = L.latLngBounds([]);
   const paths = walks.map(walk => walk.segments.map(segment => segment.map(([lon, lat]) => [lat, lon])));
   for (const path of paths) {
-    L.polyline(path, { color: '#ffffff', weight: 8, opacity: 0.92 }).addTo(map);
+    L.polyline(path, { color: '#ffffff', weight: 8, opacity: 0.92, interactive: false }).addTo(map);
   }
-  walks.forEach(({ color, control }, index) => {
+  const layers = walks.map(({ color, control }, index) => {
     const path = paths[index];
     const line = L.polyline(path, { color, weight: 4, opacity: 1 }).addTo(map);
     const start = L.circleMarker(path[0][0],
@@ -463,28 +470,54 @@ function drawRoutes(container, status, walks) {
     const end = L.circleMarker(path.at(-1).at(-1),
       { radius: 5, color: '#fff', weight: 2, fillColor: control ? color : '#9e5337', fillOpacity: 1 }).addTo(map);
     bounds.extend(line.getBounds());
-    if (control) {
-      const foreground = () => {
-        line.bringToFront();
-        start.bringToFront();
-        end.bringToFront();
-      };
-      control.addEventListener('pointerenter', foreground);
-      control.addEventListener('focus', foreground);
-    }
+    return { line, start, end, control };
   });
-  map.fitBounds(bounds, { padding: [24, 24], maxZoom: 17 });
+  const fitOptions = { padding: [24, 24], maxZoom: 17 };
+  function focusWalk(selected, reveal = false) {
+    for (const layer of layers) {
+      const active = layer === selected;
+      layer.line.setStyle({ weight: active ? 6 : 4 });
+      layer.control?.setAttribute('aria-pressed', String(active));
+    }
+    if (selected) {
+      selected.line.bringToFront();
+      selected.start.bringToFront();
+      selected.end.bringToFront();
+    }
+    if (reset) reset.disabled = !selected;
+    const target = selected ? selected.line.getBounds() : bounds;
+    const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reveal) {
+      container.style.scrollMarginTop = detail.querySelector('.detail-header').offsetHeight + 6 + 'px';
+      container.scrollIntoView({ block: 'nearest', behavior: reducedMotion ? 'auto' : 'smooth' });
+    }
+    map.stop();
+    if (reducedMotion) {
+      map.fitBounds(target, { ...fitOptions, animate: false });
+    } else {
+      map.flyToBounds(target, { ...fitOptions, duration: 0.55 });
+    }
+  }
+  for (const layer of layers) {
+    const focus = () => focusWalk(layer);
+    layer.line.on('click', focus);
+    layer.start.on('click', focus);
+    layer.end.on('click', focus);
+    layer.control?.addEventListener('click', () => focusWalk(layer, true));
+  }
+  reset?.addEventListener('click', () => focusWalk(null, true));
+  map.fitBounds(bounds, fitOptions);
   return map;
 }
 
-function renderWalkMap(content, walks, ...footer) {
+function renderWalkMap(content, walks, footer, reset = null) {
   const map = element('div', '', 'route-map');
   map.setAttribute('aria-label', walks.length > 1 ? 'Walking routes map' : 'Walking route map');
   map.setAttribute('role', 'region');
   const status = element('p', 'Map tiles unavailable.', 'map-status');
   status.hidden = true;
   content.replaceChildren(map, status, ...footer);
-  return drawRoutes(map, status, walks);
+  return drawRoutes(map, status, walks, reset);
 }
 
 async function showDayWalks(content, routes, hash) {
@@ -494,23 +527,33 @@ async function showDayWalks(content, routes, hash) {
   const walks = [];
   routes.forEach((route, index) => {
     const row = element('li');
-    const control = link(route.name, 'route=' + route.id);
+    const details = link(route.name, 'route=' + route.id);
     const result = results[index];
     if (result.status === 'fulfilled') {
       const color = walkColor(index);
+      const control = element('button', route.name, 'walk-focus');
+      control.type = 'button';
+      control.setAttribute('aria-pressed', 'false');
       const swatch = element('span', '', 'walk-swatch');
       swatch.setAttribute('aria-hidden', 'true');
       swatch.style.backgroundColor = color;
       control.prepend(swatch);
       walks.push({ segments: result.value.segments, color, control });
+      row.append(control);
+      details.textContent = 'Details';
+      details.setAttribute('aria-label', 'Details for ' + route.name);
     }
-    row.append(control);
+    row.append(details);
     legend.append(row);
   });
   const unavailable = element('p', 'Some walk routes could not be loaded.', 'map-status');
   unavailable.hidden = walks.length === routes.length;
-  if (walks.length) routeMap = renderWalkMap(content, walks, unavailable, legend);
-  else content.replaceChildren(unavailable, legend);
+  if (walks.length) {
+    const reset = element('button', 'Show all walks', 'walk-reset');
+    reset.type = 'button';
+    reset.disabled = true;
+    routeMap = renderWalkMap(content, walks, [unavailable, reset, legend], reset);
+  } else content.replaceChildren(unavailable, legend);
 }
 
 async function showDetail() {
@@ -540,7 +583,7 @@ async function showDetail() {
       download.download = route.filename;
       const paragraph = element('p');
       paragraph.append(download);
-      routeMap = renderWalkMap(content, [{ segments: route.segments, color: walkColor(0) }], paragraph);
+      routeMap = renderWalkMap(content, [{ segments: route.segments, color: walkColor(0) }], [paragraph]);
       return;
     }
     const day = await loadDay(encodeURIComponent(value));

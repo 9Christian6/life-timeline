@@ -108,7 +108,13 @@ dialog::backdrop { background: #131d17a6; }
 .route-map { width: 100%; height: clamp(240px, 52vh, 500px); background-color: #e8eee8; border: 1px solid #d5ded5; border-radius: 8px; }
 .map-status { margin: 8px 0 0; color: var(--muted); font-size: .88rem; }
 .walk-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; list-style: none; padding: 0; margin: 12px 0 0; }
-.walk-legend a { display: inline-flex; gap: 7px; align-items: center; overflow-wrap: anywhere; }
+.walk-legend li { display: flex; align-items: center; gap: 8px; max-width: 100%; }
+.walk-focus, .walk-reset { border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--green); padding: 4px 8px; }
+.walk-focus { display: inline-flex; gap: 7px; align-items: center; text-align: left; overflow-wrap: anywhere; }
+.walk-focus[aria-pressed="true"], .walk-focus:hover, .walk-reset:enabled:hover { background: var(--active); }
+.walk-reset { margin-top: 12px; }
+.walk-reset:disabled { opacity: .6; cursor: default; }
+.walk-legend a { font-size: .79rem; }
 .walk-swatch { flex: 0 0 16px; height: 5px; border-radius: 4px; background: var(--muted); }
 #viewer { width: min(1320px, 96vw); background: var(--surface); color: var(--ink); border-color: var(--line); }
 .viewer-header { padding: 9px 15px; }
