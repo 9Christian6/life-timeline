@@ -1,6 +1,7 @@
 mod foldersync;
 mod index;
 mod location_tracker;
+mod video;
 
 use axum::{
     Json, Router,
@@ -33,6 +34,7 @@ struct App {
     index: Arc<RwLock<Option<Index>>>,
     cache: PathBuf,
     renders: Arc<Semaphore>,
+    video_renders: Arc<Semaphore>,
     sync: Arc<Semaphore>,
     sync_config: PathBuf,
     port: u16,
@@ -213,6 +215,40 @@ async fn original(
     Ok(serve(&find_media(&app, &id)?.path, request).await)
 }
 
+async fn playback(
+    State(app): State<App>,
+    RequestPath(id): RequestPath<String>,
+    request: Request,
+) -> Result<Response, StatusCode> {
+    let media = find_media(&app, &id)?;
+    if !media.video {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    let output = app.cache.join(format!("video-v1-{id}.mp4"));
+    if !output.is_file() {
+        let permit = app
+            .video_renders
+            .acquire_owned()
+            .await
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        let output = output.clone();
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            if !output.is_file() {
+                video::make_compatible(&media.path, &output)?;
+            }
+            Ok::<_, std::io::Error>(())
+        })
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .map_err(|error| {
+            eprintln!("Could not prepare video {id}: {error}");
+            StatusCode::UNPROCESSABLE_ENTITY
+        })?;
+    }
+    Ok(serve(&output, request).await)
+}
+
 async fn thumbnail(
     State(app): State<App>,
     RequestPath(id): RequestPath<String>,
@@ -321,6 +357,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         index: Arc::default(),
         cache,
         renders: Arc::new(Semaphore::new(3)),
+        video_renders: Arc::new(Semaphore::new(1)),
         sync: Arc::new(Semaphore::new(1)),
         sync_config: config_home.join("life-timeline/foldersync-url"),
         port: listener.local_addr()?.port(),
@@ -394,6 +431,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/route/{id}", get(route))
         .route("/route-file/{id}", get(route_file))
         .route("/media/{id}", get(original))
+        .route("/playback/{id}", get(playback))
         .route("/thumb/{id}", get(thumbnail))
         .route("/preview/{id}", get(preview))
         .layer(middleware::from_fn_with_state(app.clone(), private_http))

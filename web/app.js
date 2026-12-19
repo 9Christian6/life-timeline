@@ -236,6 +236,57 @@ function mediaSource(media) {
   return (media.converted ? '/preview/' : '/media/') + media.id;
 }
 
+function stopViewerMedia() {
+  const display = byId('media-display');
+  const video = display.querySelector('video');
+  display.replaceChildren();
+  if (video) {
+    video.pause();
+    video.removeAttribute('src');
+    video.load();
+  }
+}
+
+function showVideo(display, item) {
+  const video = element('video');
+  const status = element('p', 'Preparing video…', 'video-status');
+  status.hidden = true;
+  status.setAttribute('role', 'status');
+  video.controls = true;
+  video.playsInline = true;
+  video.preload = 'metadata';
+  video.poster = '/thumb/' + item.id;
+  let converted = false;
+  let resumeAt = 0;
+  function useCompatibleVideo() {
+    if (converted || video.parentElement !== display) return;
+    converted = true;
+    resumeAt = video.currentTime;
+    const keepPlaying = !video.paused;
+    status.hidden = false;
+    video.src = '/playback/' + item.id;
+    if (keepPlaying) video.play().catch(() => {});
+  }
+  video.addEventListener('loadedmetadata', () => {
+    if (!video.videoWidth && !converted) {
+      useCompatibleVideo();
+      return;
+    }
+    if (resumeAt > 0) video.currentTime = Math.min(resumeAt, video.duration);
+    status.hidden = true;
+  });
+  video.addEventListener('error', () => {
+    if (video.parentElement !== display) return;
+    if (!converted) useCompatibleVideo();
+    else {
+      stopViewerMedia();
+      display.append(element('p', 'This video could not be played. Use Original to open it separately.'));
+    }
+  });
+  display.append(video, status);
+  video.src = mediaSource(item);
+}
+
 function showMedia() {
   const { date, data, index } = selection;
   const item = data.photos[index];
@@ -243,22 +294,21 @@ function showMedia() {
   const original = byId('media-original');
   original.href = '/media/' + item.id;
   original.download = item.name;
-  const media = element(item.video ? 'video' : 'img');
-  if (item.video) {
-    media.controls = true;
-    media.preload = 'metadata';
-    media.poster = '/thumb/' + item.id;
-  } else {
-    media.alt = item.name;
-  }
-  media.src = mediaSource(item);
   const display = byId('media-display');
-  media.addEventListener('error', () => {
-    if (media.parentElement === display) {
-      display.replaceChildren(element('p', 'This file could not be displayed. Use Original to open it separately.'));
-    }
-  });
-  display.replaceChildren(media);
+  stopViewerMedia();
+  if (item.video) {
+    showVideo(display, item);
+  } else {
+    const media = element('img');
+    media.alt = item.name;
+    media.addEventListener('error', () => {
+      if (media.parentElement === display) {
+        display.replaceChildren(element('p', 'This file could not be displayed. Use Original to open it separately.'));
+      }
+    });
+    display.append(media);
+    media.src = mediaSource(item);
+  }
   byId('previous').disabled = index === 0;
   byId('next').disabled = index === data.photos.length - 1;
   const links = [];
@@ -383,7 +433,9 @@ viewer.addEventListener('keydown', event => {
     stepMedia(event.key === 'ArrowLeft' ? -1 : 1);
   }
 });
-viewer.addEventListener('close', () => byId('media-display').replaceChildren());
+viewer.addEventListener('close', () => {
+  if (!viewer.open) stopViewerMedia();
+});
 byId('previous').onclick = () => stepMedia(-1);
 byId('next').onclick = () => stepMedia(1);
 detail.addEventListener('close', () => {

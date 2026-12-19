@@ -2,7 +2,7 @@
 
 Launch Life Timeline with `~/Bin/LifeTimeline.sh`. The launcher starts a user systemd service and opens a Brave app window at http://127.0.0.1:4001/. The first scan may take a few seconds. After new files are copied in, allow up to a minute for the server to rescan, then reload the window.
 
-The timeline groups photos, videos, journal entries and walking routes by local date. Use the sidebar or the month picker to jump through the library. **Journal** shows full entries with thumbnail links to that day's photos and videos. Select a thumbnail to open the viewer, where the left and right arrow keys move through that day. Choose **Original** to save the source file. Video playback depends on Brave's codec support. In **Timeline**, use **Sort by date** to switch between newest and oldest first.
+The timeline groups photos, videos, journal entries and walking routes by local date. Use the sidebar or the month picker to jump through the library. **Journal** shows full entries with thumbnail links to that day's photos and videos. Select a thumbnail to open the viewer, where the left and right arrow keys move through that day. Choose **Original** to save the source file. If Brave cannot display a clip, the server prepares and caches a compatible MP4. In **Timeline**, use **Sort by date** to switch between newest and oldest first.
 
 Use **Dark mode** in the sidebar to switch between light and dark. Open **Appearance** to customize each mode’s background, text and accent colors or enter an installed font family. The default is CustomJetBrains, the font configured in Kitty. Brave remembers your changes in Timeline's own profile.
 
@@ -14,6 +14,8 @@ Use **Dark mode** in the sidebar to switch between light and dark. Open **Appear
 | Thumbnail cache | `~/.cache/life-timeline/` | `TIMELINE_CACHE` |
 
 With the Pixel connected over USB and ADB authorized, run `./launch/ImportLocationTracker.sh` from this project to copy new or updated Location Tracker recordings. The importer uses Android’s `run-as` for the installed debuggable app and leaves the phone files in place. The timeline displays each native `.walk` or `.walk2` recording by its local start date.
+
+The [Android app](https://github.com/9Christian6/life-timeline-android) can automatically use the desktop journal and walks. Its USB mirror targets the authorized device recorded in `~/.config/life-timeline/android-device` and updates about once a minute while the phone is connected. The phone keeps the latest copy for offline use. The sync service accepts the same `TIMELINE_JOURNAL` and `TIMELINE_ROUTES` environment overrides as Timeline.
 
 The walking routes folder also accepts GPX tracks and routes, and KML line strings and tracks. Copy exported files or subfolders there. The app uses track timestamps first, then a date in the filename such as `2026-12-19`. Walks without a date appear in **Undated walks**. Walks open on a pannable, zoomable [OpenStreetMap](https://www.openstreetmap.org/copyright) basemap. Brave requests tiles for the area being viewed. The route line is drawn locally and stays visible if the tile service is unavailable. The green and rust-colored dots mark the start and end.
 
@@ -41,3 +43,13 @@ systemctl --user daemon-reload
 ```
 
 After rebuilding an installed version, restart it with `systemctl --user restart life-timeline.service`.
+
+To enable the Android mirror for an installed app, connect the phone over USB and run:
+
+```sh
+mkdir -p ~/.config/life-timeline
+(umask 077; adb -d get-serialno > ~/.config/life-timeline/android-device)
+install -m 644 launch/life-timeline-phone-sync.{service,timer} ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now life-timeline-phone-sync.timer
+```
