@@ -1,10 +1,16 @@
 const byId = id => document.getElementById(id);
 const timeline = byId('timeline');
-const more = byId('more');
+const monthStart = byId('month-start');
+const monthEnd = byId('month-end');
+const monthScrubber = byId('month-scrubber');
+const monthRange = byId('month-range');
+const monthPreview = byId('month-preview');
+const monthSections = new Map();
 const detail = byId('detail');
 const viewer = byId('viewer');
 const select = byId('month-select');
 const sort = byId('sort-select');
+const photoFolders = byId('photo-folders');
 const dayData = new Map();
 const dateFormat = new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC' });
 const monthFormat = new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric', timeZone: 'UTC' });
@@ -13,13 +19,21 @@ const labels = { timeline: 'Timeline', photos: 'Photos', journal: 'Journal', wal
 let library;
 let currentView = 'timeline';
 let months = [];
-let monthCursor = 0;
+let firstMonth = 0;
+let nextMonth = 0;
+let scrollingFrame = 0;
+let previewTimer;
+let scrubbing = false;
 let selection;
 let loading = false;
 let detailHash;
 let routeMap;
+const storedFolders = JSON.parse(localStorage.getItem('photo-folders') || '{}');
+let excludedFolders = new Set(storedFolders.excluded ?? []);
+let hideWhatsApp = storedFolders.hideWhatsApp ?? true;
 sort.value = localStorage.getItem('timeline-order') === 'oldest' ? 'oldest' : 'newest';
 const oldestFirst = () => currentView === 'timeline' && sort.value === 'oldest';
+const monthLabel = month => monthFormat.format(new Date(month + '-01'));
 
 function element(tag, text, className) {
   const node = document.createElement(tag);
@@ -50,28 +64,47 @@ function link(label, hash) {
   return anchor;
 }
 
-function viewDays() {
+function visibleMedia(day) {
+  return { ...day, photos: day.photos.filter(media =>
+    !excludedFolders.has(media.folder) && !(hideWhatsApp && media.whatsapp)
+  ) };
+}
+
+function visiblePhotoCount(day) {
+  if (!day.photo_folders) return day.photos;
+  return day.photo_folders.reduce((total, folder) => {
+    if (excludedFolders.has(folder.folder)) return total;
+    return total + folder.count - (hideWhatsApp ? folder.whatsapp : 0);
+  }, 0);
+}
+
+function viewDays(days) {
   switch (currentView) {
-    case 'photos': return library.days.filter(day => day.photos);
-    case 'journal': return library.days.filter(day => day.journal);
-    case 'walks': return library.days.filter(day => day.routes);
-    default: return library.days;
+    case 'photos': return days.filter(day => day.photos);
+    case 'journal': return days.filter(day => day.journal);
+    case 'walks': return days.filter(day => day.routes);
+    default: return days.filter(day => day.photos || day.journal || day.routes);
   }
 }
 
-function renderView() {
-  const days = oldestFirst() ? viewDays().toReversed() : viewDays();
+function renderView(preferredMonth) {
+  const visible = library.days.map(day => ({ ...day, photos: visiblePhotoCount(day) }));
+  const view = viewDays(visible);
+  const days = oldestFirst() ? view.toReversed() : view;
   months = [...Map.groupBy(days, day => day.date.slice(0, 7))];
   select.replaceChildren(...months.map(([month]) => {
-    const option = element('option', monthFormat.format(new Date(month + '-01')));
+    const option = element('option', monthLabel(month));
     option.value = month;
     return option;
   }));
   byId('page-title').textContent = labels[currentView];
   byId('jump').hidden = !months.length;
   byId('sort').hidden = currentView !== 'timeline';
+  byId('photo-folders-button').hidden = currentView === 'walks';
+  monthScrubber.hidden = currentView !== 'timeline' || months.length < 2;
+  monthRange.max = Math.max(0, months.length - 1);
   const counts = [
-    ['photo or video', 'photos and videos', library.media],
+    ['photo or video', 'photos and videos', visible.reduce((count, day) => count + day.photos, 0)],
     ['journal entry', 'journal entries', library.journals],
     ['walk', 'walks', library.routes],
   ];
@@ -83,11 +116,12 @@ function renderView() {
   if (!days.length && currentView !== 'walks') messages.push('No entries in this view.');
   byId('status').textContent = messages.join('\n');
   byId('status').hidden = !messages.length;
-  startAt(0);
+  startAt(Math.max(0, months.findIndex(([month]) => month === preferredMonth)));
 }
 
 function startAt(index) {
   dayObserver.disconnect();
+  monthSections.clear();
   timeline.replaceChildren();
   if (currentView === 'walks' && library.undated.length) {
     const section = element('section', '', 'month');
@@ -97,19 +131,20 @@ function startAt(index) {
     section.append(links);
     timeline.append(section);
   }
-  monthCursor = index;
-  appendMonth();
+  firstMonth = index;
+  nextMonth = index;
+  if (months[index]) {
+    timeline.append(buildMonth(index));
+    nextMonth++;
+    setCurrentMonth(index);
+  }
+  watchMonthBoundaries();
 }
 
-function appendMonth() {
-  const group = months[monthCursor];
-  if (!group) {
-    more.hidden = true;
-    return;
-  }
-  const [month, days] = group;
+function buildMonth(index) {
+  const [month, days] = months[index];
   const section = element('section', '', 'month');
-  section.append(element('h2', monthFormat.format(new Date(month + '-01'))));
+  section.append(element('h2', monthLabel(month)));
   for (const day of days) {
     const node = element('article', '', 'day');
     if (oldestFirst()) node.dataset.oldestFirst = '';
@@ -135,8 +170,80 @@ function appendMonth() {
       dayObserver.observe(node);
     }
   }
-  timeline.append(section);
-  more.hidden = ++monthCursor >= months.length;
+  monthSections.set(index, section);
+  return section;
+}
+
+const monthBoundaries = new IntersectionObserver(entries => {
+  let changed = false;
+  for (const entry of entries) {
+    if (!entry.isIntersecting) continue;
+    if (entry.target === monthStart && firstMonth > 0) {
+      const anchor = monthSections.get(firstMonth);
+      const offset = anchor.getBoundingClientRect().top;
+      anchor.before(buildMonth(--firstMonth));
+      window.scrollBy(0, anchor.getBoundingClientRect().top - offset);
+      changed = true;
+    } else if (entry.target === monthEnd && nextMonth < months.length) {
+      timeline.append(buildMonth(nextMonth++));
+      changed = true;
+    }
+  }
+  // Observe the new positions, including short months that leave a boundary in view.
+  if (changed) watchMonthBoundaries();
+}, { rootMargin: '350px 0px 450px' });
+
+function watchMonthBoundaries() {
+  monthBoundaries.disconnect();
+  monthStart.hidden = firstMonth === 0;
+  monthEnd.hidden = nextMonth >= months.length;
+  if (!monthStart.hidden) monthBoundaries.observe(monthStart);
+  if (!monthEnd.hidden) monthBoundaries.observe(monthEnd);
+}
+
+function viewportMonthLine() {
+  return window.innerWidth <= 720
+    ? document.querySelector('.sidebar').getBoundingClientRect().bottom + 18
+    : 48;
+}
+
+function previewMonth(index) {
+  monthPreview.textContent = monthLabel(months[index][0]);
+  const fraction = index / Math.max(1, months.length - 1);
+  monthPreview.style.setProperty('--month-position', fraction * 100 + '%');
+}
+
+function setCurrentMonth(index) {
+  select.selectedIndex = index;
+  monthRange.value = index;
+  monthRange.setAttribute('aria-valuetext', monthLabel(months[index][0]));
+  previewMonth(index);
+}
+
+function revealMonthPreview() {
+  monthScrubber.classList.add('previewing');
+  clearTimeout(previewTimer);
+  previewTimer = setTimeout(() => monthScrubber.classList.remove('previewing'), 900);
+}
+
+function jumpToMonth(index) {
+  if (!months[index]) return;
+  if (!monthSections.has(index)) startAt(index);
+  const section = monthSections.get(index);
+  window.scrollBy(0, section.getBoundingClientRect().top - viewportMonthLine());
+  setCurrentMonth(index);
+}
+
+function previewScrolledMonth() {
+  scrollingFrame = 0;
+  if (monthScrubber.hidden || scrubbing || !monthSections.size) return;
+  const line = viewportMonthLine() + 1;
+  let visible = firstMonth;
+  while (visible + 1 < nextMonth && monthSections.get(visible + 1).getBoundingClientRect().top <= line) {
+    visible++;
+  }
+  setCurrentMonth(visible);
+  revealMonthPreview();
 }
 
 function makeDayHeader(day) {
@@ -165,7 +272,7 @@ function journalParagraphs(entries) {
 async function fillJournal(node) {
   const entries = node.querySelector('.journal-entries');
   try {
-    const day = await loadDay(node.dataset.date);
+    const day = visibleMedia(await loadDay(node.dataset.date));
     entries.replaceChildren(...journalParagraphs(day.journal));
     if (day.photos.length) {
       const strip = element('div', '', 'journal-photos');
@@ -211,7 +318,7 @@ function mediaTile(tag, media) {
 async function fillPhotos(node) {
   const grid = node.querySelector('.grid');
   try {
-    const stored = await loadDay(node.dataset.date);
+    const stored = visibleMedia(await loadDay(node.dataset.date));
     const data = Object.hasOwn(node.dataset, 'oldestFirst') ? { ...stored, photos: stored.photos.toReversed() } : stored;
     grid.replaceChildren(...data.photos.map((media, index) => {
       const tile = mediaTile('button', media);
@@ -413,19 +520,84 @@ document.querySelectorAll('nav button').forEach(button => button.addEventListene
   if (library) renderView();
   window.scrollTo(0, 0);
 }));
-select.addEventListener('change', () => {
-  startAt(select.selectedIndex);
-  window.scrollTo(0, 0);
-});
+select.addEventListener('change', () => jumpToMonth(select.selectedIndex));
 sort.addEventListener('change', () => {
   localStorage.setItem('timeline-order', sort.value);
   if (library) renderView();
   window.scrollTo(0, 0);
 });
-more.addEventListener('click', appendMonth);
-new IntersectionObserver(entries => {
-  if (entries.some(entry => entry.isIntersecting)) appendMonth();
-}, { rootMargin: '450px' }).observe(more);
+window.addEventListener('scroll', () => {
+  if (!scrollingFrame && !monthScrubber.hidden) {
+    scrollingFrame = requestAnimationFrame(previewScrolledMonth);
+  }
+}, { passive: true });
+monthRange.addEventListener('input', () => {
+  const index = Number(monthRange.value);
+  monthRange.setAttribute('aria-valuetext', monthLabel(months[index][0]));
+  previewMonth(index);
+});
+monthRange.addEventListener('change', () => jumpToMonth(Number(monthRange.value)));
+monthRange.addEventListener('pointerdown', () => {
+  scrubbing = true;
+  monthScrubber.classList.add('scrubbing');
+});
+function finishScrubbing() {
+  if (!scrubbing) return;
+  scrubbing = false;
+  monthScrubber.classList.remove('scrubbing');
+  monthRange.blur();
+  revealMonthPreview();
+}
+window.addEventListener('pointerup', finishScrubbing);
+window.addEventListener('pointercancel', finishScrubbing);
+monthRange.addEventListener('pointermove', event => {
+  if (scrubbing || event.pointerType !== 'mouse') return;
+  const track = monthRange.getBoundingClientRect();
+  const fraction = Math.max(0, Math.min(1, (event.clientY - track.top) / track.height));
+  previewMonth(Math.round(fraction * (months.length - 1)));
+});
+monthRange.addEventListener('pointerleave', () => previewMonth(Number(monthRange.value)));
+byId('photo-folders-button').addEventListener('click', () => {
+  if (!library) return;
+  const folders = new Set(library.days.flatMap(day => (day.photo_folders ?? []).map(row => row.folder)));
+  const rows = [...folders].sort((a, b) => a.localeCompare(b)).map(folder => {
+    const row = element('label', '', 'folder-row');
+    const checkbox = element('input');
+    checkbox.type = 'checkbox';
+    checkbox.value = folder;
+    checkbox.checked = !excludedFolders.has(folder);
+    row.append(checkbox, element('span', folder));
+    return row;
+  });
+  byId('folder-list').replaceChildren(...rows);
+  byId('folder-search').value = '';
+  byId('hide-whatsapp').checked = hideWhatsApp;
+  photoFolders.returnValue = '';
+  photoFolders.showModal();
+});
+byId('folder-search').addEventListener('input', event => {
+  const match = event.currentTarget.value.toLowerCase();
+  for (const row of byId('folder-list').children) {
+    row.hidden = !row.textContent.toLowerCase().includes(match);
+  }
+});
+for (const [id, checked] of [['select-folders', true], ['clear-folders', false]]) {
+  byId(id).addEventListener('click', () => {
+    for (const checkbox of photoFolders.querySelectorAll('#folder-list input')) checkbox.checked = checked;
+  });
+}
+photoFolders.addEventListener('close', () => {
+  if (photoFolders.returnValue !== 'apply') return;
+  const keepMonth = select.value;
+  for (const checkbox of photoFolders.querySelectorAll('#folder-list input')) {
+    if (checkbox.checked) excludedFolders.delete(checkbox.value);
+    else excludedFolders.add(checkbox.value);
+  }
+  hideWhatsApp = byId('hide-whatsapp').checked;
+  localStorage.setItem('photo-folders', JSON.stringify({ excluded: [...excludedFolders], hideWhatsApp }));
+  window.scrollTo(0, 0);
+  renderView(keepMonth);
+});
 viewer.addEventListener('keydown', event => {
   if (event.target.tagName === 'VIDEO') return;
   if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {

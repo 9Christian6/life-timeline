@@ -39,14 +39,37 @@
           </select>
         </label>
         <label id="jump" hidden><span>Jump to month</span><select id="month-select" aria-label="Jump to month"></select></label>
+        <button id="photo-folders-button" type="button">Photo folders</button>
         <button id="sync-photos" type="button">Sync photos</button>
       </div>
     </header>
     <p id="sync-result" role="status" hidden></p>
     <div id="status" role="status">Indexing your library…</div>
+    <div id="month-start" class="month-boundary" aria-hidden="true" hidden></div>
     <div id="timeline"></div>
-    <button id="more" type="button" hidden>Load more months</button>
+    <div id="month-end" class="month-boundary" aria-hidden="true" hidden></div>
+    <div id="month-scrubber" hidden>
+      <input id="month-range" type="range" min="0" max="0" value="0" aria-label="Scroll to month" aria-orientation="vertical">
+      <output id="month-preview" aria-hidden="true"></output>
+    </div>
   </main>
+
+  <dialog id="photo-folders" aria-labelledby="photo-folders-title">
+    <header class="detail-header">
+      <h2 id="photo-folders-title">Photo folders</h2>
+      <form method="dialog"><button class="close" value="cancel" aria-label="Close photo folders">×</button></form>
+    </header>
+    <form method="dialog" class="folder-settings">
+      <label class="folder-row"><input id="hide-whatsapp" type="checkbox"> Hide WhatsApp photos and videos</label>
+      <label class="folder-search">Find a folder <input id="folder-search" type="search"></label>
+      <div class="folder-actions">
+        <button id="select-folders" type="button">Select all</button>
+        <button id="clear-folders" type="button">Clear all</button>
+      </div>
+      <div id="folder-list" aria-label="Included folders"></div>
+      <button value="apply">Apply</button>
+    </form>
+  </dialog>
 
   <dialog id="appearance" aria-labelledby="appearance-title">
     <header class="detail-header">

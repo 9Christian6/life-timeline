@@ -16,6 +16,7 @@ use index::{Index, Sources};
 use serde::Serialize;
 use serde_json::json;
 use std::{
+    collections::BTreeMap,
     env, fs,
     os::unix::fs::DirBuilderExt,
     path::{Path, PathBuf},
@@ -41,11 +42,19 @@ struct App {
 }
 
 #[derive(Serialize)]
-struct DaySummary {
+struct DaySummary<'a> {
     date: NaiveDate,
     photos: usize,
+    photo_folders: Vec<FolderCount<'a>>,
     journal: usize,
     routes: usize,
+}
+
+#[derive(Serialize)]
+struct FolderCount<'a> {
+    folder: &'a str,
+    count: usize,
+    whatsapp: usize,
 }
 
 fn asset(body: &'static str, content_type: &'static str) -> Response {
@@ -87,11 +96,28 @@ async fn summary(State(app): State<App>) -> Json<serde_json::Value> {
         .days
         .iter()
         .rev()
-        .map(|(&date, day)| DaySummary {
-            date,
-            photos: day.photos.len(),
-            journal: day.journal.len(),
-            routes: day.routes.len(),
+        .map(|(&date, day)| {
+            let mut folders = BTreeMap::<&str, (usize, usize)>::new();
+            for id in &day.photos {
+                let media = &index.media[id];
+                let (count, whatsapp) = folders.entry(&media.folder).or_default();
+                *count += 1;
+                *whatsapp += usize::from(media.whatsapp);
+            }
+            DaySummary {
+                date,
+                photos: day.photos.len(),
+                photo_folders: folders
+                    .into_iter()
+                    .map(|(folder, (count, whatsapp))| FolderCount {
+                        folder,
+                        count,
+                        whatsapp,
+                    })
+                    .collect(),
+                journal: day.journal.len(),
+                routes: day.routes.len(),
+            }
         })
         .collect();
     Json(json!({

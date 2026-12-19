@@ -14,6 +14,8 @@
   background: var(--surface);
 }
 * { box-sizing: border-box; }
+:root { scrollbar-width: none; }
+:root::-webkit-scrollbar { display: none; }
 [hidden] { display: none !important; }
 body { margin: 0; min-height: 100vh; display: grid; grid-template-columns: 220px minmax(0, 1fr); }
 button, select, input { font: inherit; }
@@ -41,7 +43,8 @@ h1 { font-size: clamp(2.6rem, 5vw, 4.7rem); letter-spacing: -.06em; line-height:
 #status { margin-top: 21px; white-space: pre-line; }
 .timeline-controls { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
 .timeline-controls label { display: grid; gap: 5px; }
-select, #more, #sync-photos { border: 1px solid var(--line); border-radius: 7px; padding: 8px 11px; background: var(--surface); color: var(--ink); }
+select, #sync-photos { border: 1px solid var(--line); border-radius: 7px; padding: 8px 11px; background: var(--surface); color: var(--ink); }
+#photo-folders-button, .folder-settings button { border: 1px solid var(--line); border-radius: 7px; padding: 8px 11px; background: var(--surface); color: var(--green); }
 #sync-photos { background: var(--active); color: var(--green); }
 .month { margin-top: 31px; }
 .month h2 { font-size: clamp(1.7rem, 3vw, 2.45rem); letter-spacing: -.035em; }
@@ -57,11 +60,26 @@ select, #more, #sync-photos { border: 1px solid var(--line); border-radius: 7px;
 .tile img[hidden] { display: none; }
 .tile .failure { font-size: .78rem; padding: 6px; }
 .play { position: absolute; bottom: 8px; right: 8px; background: #18251bdd; color: white; border-radius: 6px; padding: 4px 8px; font-size: .72rem; }
-#more { display: block; margin: 22px 0 0; }
+.month-boundary { height: 1px; }
+main:has(#month-scrubber:not([hidden])) { padding-inline-end: clamp(39px, 4vw, 65px); }
+#month-scrubber { position: fixed; z-index: 2; right: 10px; top: 50%; transform: translateY(-50%); height: clamp(150px, 53vh, 480px); opacity: 0; pointer-events: none; transition: opacity .16s ease; }
+#month-scrubber:is(.previewing, .scrubbing, :has(:focus-visible)) { opacity: 1; pointer-events: auto; }
+#month-range { writing-mode: vertical-lr; direction: ltr; width: 24px; height: 100%; margin: 0; accent-color: var(--green); cursor: ns-resize; }
+#month-preview { position: absolute; right: calc(100% + 8px); top: var(--month-position, 0%); transform: translateY(-50%); padding: 4px 9px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--ink); font-size: .79rem; white-space: nowrap; pointer-events: none; }
+@media (prefers-reduced-motion: reduce) { #month-scrubber { transition: none; } }
 dialog { border: 1px solid var(--line); padding: 0; border-radius: 13px; }
 dialog::backdrop { background: #131d17a6; }
-#detail, #appearance { width: min(720px, 93vw); max-height: 87vh; background: var(--surface); color: var(--ink); }
+#detail, #appearance, #photo-folders { width: min(720px, 93vw); max-height: 87vh; background: var(--surface); color: var(--ink); }
 #appearance { width: min(450px, 93vw); }
+.folder-settings { display: grid; gap: 12px; padding: 18px 22px 24px; }
+.folder-settings > button { justify-self: start; background: var(--active); }
+.folder-search { display: grid; gap: 5px; }
+.folder-search input { min-width: 0; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; }
+.folder-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+#folder-list { max-height: min(41vh, 360px); overflow: auto; overscroll-behavior: contain; border-block: 1px solid var(--line); }
+.folder-row { display: flex; align-items: baseline; gap: 8px; overflow-wrap: anywhere; }
+#folder-list .folder-row { padding: 5px 0; }
+.folder-row input { flex: none; accent-color: var(--green); }
 .appearance-fields { display: grid; gap: 13px; padding: 18px 22px 24px; }
 .appearance-fields label { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
 .appearance-fields .font-field { display: grid; }
@@ -104,5 +122,6 @@ dialog::backdrop { background: #131d17a6; }
   .sidebar-footer { display: flex; gap: 3px; margin: 0; }
   .sidebar-footer a, .sidebar-footer button { padding: 4px 6px; }
   main { padding: 25px 15px; }
+  #month-scrubber { right: 4px; }
   .masthead { align-items: start; flex-wrap: wrap; }
 }

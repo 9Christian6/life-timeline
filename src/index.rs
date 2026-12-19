@@ -18,6 +18,8 @@ pub struct Media {
     pub name: String,
     pub video: bool,
     pub converted: bool,
+    pub folder: String,
+    pub whatsapp: bool,
     #[serde(skip)]
     pub path: PathBuf,
     #[serde(skip)]
@@ -77,6 +79,21 @@ fn extension(path: &Path) -> String {
         .unwrap_or_default()
         .to_string_lossy()
         .to_lowercase()
+}
+
+fn media_folder(path: &Path, root: &Path, label: &str) -> String {
+    let relative = path.strip_prefix(root).ok().and_then(Path::parent);
+    match relative {
+        Some(dir) if !dir.as_os_str().is_empty() => format!("{label}/{}", dir.to_string_lossy()),
+        _ => label.to_owned(),
+    }
+}
+
+fn whatsapp_folder(folder: &str) -> bool {
+    folder.split('/').any(|part| {
+        let part = part.to_ascii_lowercase();
+        part == "whatsapp" || part.starts_with("whatsapp ") || part.starts_with("com.whatsapp")
+    })
 }
 
 fn file_id(path: &Path, meta: &fs::Metadata) -> String {
@@ -276,7 +293,17 @@ pub fn scan(sources: &Sources, old_media: &HashMap<String, Media>) -> Index {
             .push("The photo folder could not be opened.".into());
     }
     let mut new_media = Vec::new();
-    for entry in files(&sources.photos).chain(files(&sources.android_photos)) {
+    let whatsapp_name = Regex::new(r"(?i)(?:^|[_-])WA\d{3,}(?:[.~_-]|$)").unwrap();
+    let primary_label = sources
+        .photos
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy();
+    let primary =
+        files(&sources.photos).map(|entry| (entry, &sources.photos, primary_label.as_ref()));
+    let archive = files(&sources.android_photos)
+        .map(|entry| (entry, &sources.android_photos, "Phone archive"));
+    for (entry, root, label) in primary.chain(archive) {
         let path = entry.into_path();
         let ext = extension(&path);
         let video = matches!(ext.as_str(), "mp4" | "mov" | "webm" | "m4v");
@@ -309,11 +336,15 @@ pub fn scan(sources: &Sources, old_media: &HashMap<String, Media>) -> Index {
             )
         });
         if let Some(timestamp) = fallback {
+            let folder = media_folder(&path, root, label);
+            let whatsapp = whatsapp_folder(&folder) || whatsapp_name.is_match(&name);
             new_media.push(Media {
                 id,
                 name,
                 video,
                 converted,
+                folder,
+                whatsapp,
                 path,
                 timestamp,
             });

@@ -4,6 +4,8 @@ Launch Life Timeline with `~/Bin/LifeTimeline.sh`. The launcher starts a user sy
 
 The timeline groups photos, videos, journal entries and walking routes by local date. Use the sidebar or the month picker to jump through the library. **Journal** shows full entries with thumbnail links to that day's photos and videos. Select a thumbnail to open the viewer, where the left and right arrow keys move through that day. Choose **Original** to save the source file. If Brave cannot display a clip, the server prepares and caches a compatible MP4. In **Timeline**, use **Sort by date** to switch between newest and oldest first.
 
+As you scroll in **Timeline**, a vertical scrollbar appears and previews the active month. Drag it to jump to another month. More months load automatically as you approach the end of the visible dates. Use **Photo folders** to control which folders appear in the gallery and beside journal entries. WhatsApp media is hidden by default.
+
 Use **Dark mode** in the sidebar to switch between light and dark. Open **Appearance** to customize each mode’s background, text and accent colors or enter an installed font family. The default is CustomJetBrains, the font configured in Kitty. Brave remembers your changes in Timeline's own profile.
 
 | Source | Default | Environment override |
