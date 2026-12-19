@@ -432,7 +432,10 @@ function stepMedia(delta) {
   }
 }
 
-function drawRoute(container, status, segments) {
+const walkColors = ['#226046', '#285bb5', '#a13f6c', '#9c4c08', '#7043aa', '#007184', '#aa3630', '#4b671e'];
+const walkColor = index => walkColors[index] ?? `hsl(${Math.round(index * 137.508) % 360} 70% 35%)`;
+
+function drawRoutes(container, status, walks) {
   const map = L.map(container, { preferCanvas: true, scrollWheelZoom: false, maxZoom: 19 });
   map.attributionControl.setPrefix(false);
   const tiles = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
@@ -447,13 +450,67 @@ function drawRoute(container, status, segments) {
   });
   tiles.on('load', () => { status.hidden = loaded; });
   tiles.addTo(map);
-  const paths = segments.map(segment => segment.map(([lon, lat]) => [lat, lon]));
-  L.polyline(paths, { color: '#ffffff', weight: 8, opacity: 0.92 }).addTo(map);
-  const line = L.polyline(paths, { color: '#226046', weight: 4, opacity: 1 }).addTo(map);
-  L.circleMarker(paths[0][0], { radius: 5, color: '#fff', weight: 2, fillColor: '#226046', fillOpacity: 1 }).addTo(map);
-  L.circleMarker(paths.at(-1).at(-1), { radius: 5, color: '#fff', weight: 2, fillColor: '#9e5337', fillOpacity: 1 }).addTo(map);
-  map.fitBounds(line.getBounds(), { padding: [24, 24], maxZoom: 17 });
+  const bounds = L.latLngBounds([]);
+  const paths = walks.map(walk => walk.segments.map(segment => segment.map(([lon, lat]) => [lat, lon])));
+  for (const path of paths) {
+    L.polyline(path, { color: '#ffffff', weight: 8, opacity: 0.92 }).addTo(map);
+  }
+  walks.forEach(({ color, control }, index) => {
+    const path = paths[index];
+    const line = L.polyline(path, { color, weight: 4, opacity: 1 }).addTo(map);
+    const start = L.circleMarker(path[0][0],
+      { radius: 5, color: '#fff', weight: 2, fillColor: color, fillOpacity: 1 }).addTo(map);
+    const end = L.circleMarker(path.at(-1).at(-1),
+      { radius: 5, color: '#fff', weight: 2, fillColor: control ? color : '#9e5337', fillOpacity: 1 }).addTo(map);
+    bounds.extend(line.getBounds());
+    if (control) {
+      const foreground = () => {
+        line.bringToFront();
+        start.bringToFront();
+        end.bringToFront();
+      };
+      control.addEventListener('pointerenter', foreground);
+      control.addEventListener('focus', foreground);
+    }
+  });
+  map.fitBounds(bounds, { padding: [24, 24], maxZoom: 17 });
   return map;
+}
+
+function renderWalkMap(content, walks, ...footer) {
+  const map = element('div', '', 'route-map');
+  map.setAttribute('aria-label', walks.length > 1 ? 'Walking routes map' : 'Walking route map');
+  map.setAttribute('role', 'region');
+  const status = element('p', 'Map tiles unavailable.', 'map-status');
+  status.hidden = true;
+  content.replaceChildren(map, status, ...footer);
+  return drawRoutes(map, status, walks);
+}
+
+async function showDayWalks(content, routes, hash) {
+  const results = await Promise.allSettled(routes.map(route => get('/api/route/' + route.id)));
+  if (location.hash.slice(1) !== hash || !detail.open) return;
+  const legend = element('ul', '', 'walk-legend');
+  const walks = [];
+  routes.forEach((route, index) => {
+    const row = element('li');
+    const control = link(route.name, 'route=' + route.id);
+    const result = results[index];
+    if (result.status === 'fulfilled') {
+      const color = walkColor(index);
+      const swatch = element('span', '', 'walk-swatch');
+      swatch.setAttribute('aria-hidden', 'true');
+      swatch.style.backgroundColor = color;
+      control.prepend(swatch);
+      walks.push({ segments: result.value.segments, color, control });
+    }
+    row.append(control);
+    legend.append(row);
+  });
+  const unavailable = element('p', 'Some walk routes could not be loaded.', 'map-status');
+  unavailable.hidden = walks.length === routes.length;
+  if (walks.length) routeMap = renderWalkMap(content, walks, unavailable, legend);
+  else content.replaceChildren(unavailable, legend);
 }
 
 async function showDetail() {
@@ -483,13 +540,7 @@ async function showDetail() {
       download.download = route.filename;
       const paragraph = element('p');
       paragraph.append(download);
-      const map = element('div', '', 'route-map');
-      map.setAttribute('aria-label', 'Walking route map');
-      map.setAttribute('role', 'region');
-      const status = element('p', 'Map tiles unavailable.', 'map-status');
-      status.hidden = true;
-      content.replaceChildren(map, status, paragraph);
-      routeMap = drawRoute(map, status, route.segments);
+      routeMap = renderWalkMap(content, [{ segments: route.segments, color: walkColor(0) }], paragraph);
       return;
     }
     const day = await loadDay(encodeURIComponent(value));
@@ -499,14 +550,10 @@ async function showDetail() {
       content.replaceChildren(...journalParagraphs(day.journal));
     } else if (day.routes.length === 1) {
       location.replace('#route=' + day.routes[0].id);
+    } else if (day.routes.length) {
+      await showDayWalks(content, day.routes, hash);
     } else {
-      const list = element('ul');
-      for (const route of day.routes) {
-        const row = element('li');
-        row.append(link(route.name, 'route=' + route.id));
-        list.append(row);
-      }
-      content.replaceChildren(list);
+      content.replaceChildren(element('p', 'No walks for this date.'));
     }
   } catch (error) {
     if (location.hash.slice(1) === hash) content.replaceChildren(element('p', error.message));
